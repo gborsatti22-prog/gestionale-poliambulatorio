@@ -20,7 +20,7 @@ const registerSchema = z.object({
     .string()
     .min(10, "La password deve contenere almeno 10 caratteri per conformità GDPR"),
   privacyAccepted: z.literal(true, {
-    errorMap: () => ({ message: "Devi accettare l'informativa privacy e il DPA" }),
+    message: "Devi accettare l'informativa privacy e il DPA",
   }),
 });
 

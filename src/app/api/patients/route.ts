@@ -18,9 +18,7 @@ const createPatientSchema = z.object({
   phone: z.string().optional(),
   address: z.string().optional(),
   privacyHealthConsent: z.literal(true, {
-    errorMap: () => ({
-      message: "Il consenso al trattamento dei dati sanitari (Art. 9 GDPR) è obbligatorio.",
-    }),
+    message: "Il consenso al trattamento dei dati sanitari (Art. 9 GDPR) è obbligatorio.",
   }),
   stsTransmissionAllowed: z.boolean().default(true),
 });
