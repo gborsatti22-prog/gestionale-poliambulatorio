@@ -1,0 +1,301 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// 1. POLIAMBULATORIO E UTENTI (CON 2FA)
+// ==========================================
+
+enum UserRole {
+  CLINIC_ADMIN // Titolare / Amministratore struttura
+  DOCTOR       // Medico / Professionista sanitario
+  STAFF        // Segreteria / Accettazione (NO accesso dati clinici)
+}
+
+model Clinic {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users           User[]
+  departments     Department[]
+  machines        Machine[]
+  patients        PatientIdentity[]
+  clinicalRecords ClinicalRecord[]
+  appointments    Appointment[]
+  billingProfiles BillingProfile[]
+  invoices        Invoice[]
+  auditLogs       AuditLog[]
+}
+
+model User {
+  id                  String   @id @default(uuid())
+  clinicId            String
+  clinic              Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  email               String   @unique
+  passwordHash        String
+  firstName           String
+  lastName            String
+  role                UserRole @default(DOCTOR)
+  isActive            Boolean  @default(true)
+  totpSecretEncrypted String?
+  totpEnabled         Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  departments     UserDepartment[]
+  serviceRates    ServiceRate[]
+  appointments    Appointment[]
+  billingProfile  BillingProfile?
+  clinicalRecords ClinicalRecord[]
+  auditLogs       AuditLog[]
+
+  @@index([clinicId])
+}
+
+// ==========================================
+// 2. REPARTI, PARCELLE ORARIE E MACCHINARI
+// ==========================================
+
+model Department {
+  id       String @id @default(uuid())
+  clinicId String
+  clinic   Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  name     String
+  color    String @default("#2563eb")
+
+  members      UserDepartment[]
+  machines     DepartmentMachine[]
+  appointments Appointment[]
+
+  @@index([clinicId])
+}
+
+model UserDepartment {
+  userId       String
+  departmentId String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, departmentId])
+}
+
+model ServiceRate {
+  id              String  @id @default(uuid())
+  userId          String
+  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serviceName     String
+  hourlyRateCents Int
+  defaultMinutes  Int     @default(30)
+  isVatExempt     Boolean @default(true)
+
+  appointments Appointment[]
+
+  @@index([userId])
+}
+
+model Machine {
+  id           String  @id @default(uuid())
+  clinicId     String
+  clinic       Clinic  @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  name         String
+  serialNumber String?
+  isActive     Boolean @default(true)
+
+  departments  DepartmentMachine[]
+  appointments Appointment[]
+
+  @@index([clinicId])
+}
+
+model DepartmentMachine {
+  departmentId String
+  machineId    String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  machine      Machine    @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@id([departmentId, machineId])
+}
+
+// ==========================================
+// 3. PAZIENTI (SEPARAZIONE GDPR) E CONSENSI
+// ==========================================
+
+model PatientIdentity {
+  id             String    @id @default(uuid())
+  clinicId       String
+  clinic         Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  firstName      String
+  lastName       String
+  fiscalCode     String
+  fiscalCodeHash String
+  birthDate      DateTime?
+  email          String?
+  phone          String?
+  address        String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  consents     PatientConsent[]
+  appointments Appointment[]
+  invoices     Invoice[]
+
+  @@unique([clinicId, fiscalCodeHash])
+  @@index([clinicId])
+}
+
+model PatientConsent {
+  id              String          @id @default(uuid())
+  patientId       String
+  patient         PatientIdentity @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  consentType     String
+  granted         Boolean
+  grantedAt       DateTime        @default(now())
+  revokedAt       DateTime?
+  documentVersion String
+
+  @@index([patientId])
+}
+
+model ClinicalRecord {
+  id            String   @id @default(uuid())
+  clinicId      String
+  clinic        Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientUuid   String
+  authorId      String
+  author        User     @relation(fields: [authorId], references: [id])
+  appointmentId String?
+  encryptedData String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([clinicId, patientUuid])
+}
+
+// ==========================================
+// 4. CALENDARIO (CON SOVRAPPOSIZIONI)
+// ==========================================
+
+enum AppointmentStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+model Appointment {
+  id             String            @id @default(uuid())
+  clinicId       String
+  clinic         Clinic            @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  departmentId   String
+  department     Department        @relation(fields: [departmentId], references: [id])
+  professionalId String
+  professional   User              @relation(fields: [professionalId], references: [id])
+  patientId      String
+  patient        PatientIdentity   @relation(fields: [patientId], references: [id])
+  serviceRateId  String?
+  serviceRate    ServiceRate?      @relation(fields: [serviceRateId], references: [id])
+  machineId      String?
+  machine        Machine?          @relation(fields: [machineId], references: [id])
+
+  startTime  DateTime
+  endTime    DateTime
+  status     AppointmentStatus @default(SCHEDULED)
+  adminNotes String?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  invoice Invoice?
+
+  @@index([clinicId, departmentId, startTime])
+  @@index([clinicId, professionalId, startTime])
+}
+
+// ==========================================
+// 5. FATTURAZIONE DUALE (AMBULATORIO vs MEDICO)
+// ==========================================
+
+enum BillingProfileType {
+  CLINIC
+  DOCTOR
+}
+
+model BillingProfile {
+  id                String             @id @default(uuid())
+  clinicId          String
+  clinic            Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  type              BillingProfileType
+  doctorUserId      String?            @unique
+  doctorUser        User?              @relation(fields: [doctorUserId], references: [id])
+  businessName      String
+  vatNumber         String
+  fiscalCode        String
+  address           String
+  city              String
+  zipCode           String
+  iban              String?
+  invoicePrefix     String             @default("FATT")
+  nextInvoiceNumber Int                @default(1)
+
+  invoices Invoice[]
+
+  @@index([clinicId])
+}
+
+model Invoice {
+  id                 String          @id @default(uuid())
+  clinicId           String
+  clinic             Clinic          @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  billingProfileId   String
+  billingProfile     BillingProfile  @relation(fields: [billingProfileId], references: [id])
+  appointmentId      String?         @unique
+  appointment        Appointment?    @relation(fields: [appointmentId], references: [id])
+  patientId          String
+  patient            PatientIdentity @relation(fields: [patientId], references: [id])
+  invoiceNumber      String
+  issueDate          DateTime        @default(now())
+  description        String
+  subtotalCents      Int
+  vatAmountCents     Int             @default(0)
+  stampDutyCents     Int             @default(0)
+  totalCents         Int
+  vatExemptionClause String?         @default("Esente IVA art. 10, comma 1, n. 18 DPR 633/72")
+  paymentMethod      String
+  stsPatientOpposed  Boolean         @default(false)
+  isPrivatePatient   Boolean         @default(true)
+  createdAt          DateTime        @default(now())
+
+  @@unique([billingProfileId, invoiceNumber])
+  @@index([clinicId, issueDate])
+}
+
+// ==========================================
+// 6. AUDIT LOG IMMUTABILE (GARANTE PRIVACY)
+// ==========================================
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  clinicId   String
+  clinic     Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  userRole   String?
+  action     String
+  entityType String
+  entityId   String?
+  ipAddress  String?
+  prevHash   String
+  recordHash String
+  createdAt  DateTime @default(now())
+
+  @@index([clinicId, createdAt])
+}
