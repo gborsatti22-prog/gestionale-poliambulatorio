@@ -1,3 +1,4 @@
+import { checkRateLimit } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import QRCode from "qrcode";
@@ -14,6 +15,14 @@ const loginSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const _rlIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+  const _rl = checkRateLimit(`${_rlIp}:src/app/api/auth/login/route.ts`, 8, 15 * 60 * 1000);
+  if (!_rl.allowed) {
+    return NextResponse.json(
+      { error: `Troppi tentativi ravvicinati. Riprova tra ${_rl.retryAfterSeconds} secondi.` },
+      { status: 429 }
+    );
+  }
   try {
     const body = await req.json();
     const parsed = loginSchema.safeParse(body);

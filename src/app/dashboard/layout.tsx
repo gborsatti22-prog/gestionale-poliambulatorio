@@ -1,3 +1,4 @@
+import IdleSessionGuard from "@/components/IdleSessionGuard";
 import React from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -87,7 +88,8 @@ export default async function DashboardLayout({
       </aside>
 
       {/* Area principale desktop */}
-      <main className="flex-1 p-8 overflow-y-auto">{children}</main>
+      <main className="flex-1 p-8 overflow-y-auto"><IdleSessionGuard />
+        {children}</main>
     </div>
   );
 }
