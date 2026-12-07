@@ -244,7 +244,15 @@ model BillingProfile {
   zipCode           String
   iban              String?
   invoicePrefix     String             @default("FATT")
-  nextInvoiceNumber Int                @default(1)
+  nextInvoiceNumber Int      @default(1)
+  stsEnvironment    String   @default("TEST")
+  stsUsernameEnc    String?
+  stsPasswordEnc    String?
+  stsPincodeEnc     String?
+  stsCodiceRegione  String?
+  stsCodiceAsl      String?
+  stsCodiceSsa      String?
+  stsCertificatePem String?
 
   invoices Invoice[]
 
@@ -271,7 +279,11 @@ model Invoice {
   vatExemptionClause String?         @default("Esente IVA art. 10, comma 1, n. 18 DPR 633/72")
   paymentMethod      String
   stsPatientOpposed  Boolean         @default(false)
-  isPrivatePatient   Boolean         @default(true)
+  isPrivatePatient   Boolean   @default(true)
+  stsStatus          String    @default("PENDING")
+  stsProtocolNumber  String?
+  stsSentAt          DateTime?
+  stsErrorMessage    String?
   createdAt          DateTime        @default(now())
 
   @@unique([billingProfileId, invoiceNumber])

@@ -1,88 +1,151 @@
+import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { ShieldCheck, Users, Cpu, Calendar, Receipt } from "lucide-react";
+import DashboardOverview, {
+  RecentInvoiceItem,
+  TodayAppointmentItem,
+} from "@/components/DashboardOverview";
 
 export const instant = false;
 
-export default async function DashboardHomePage() {
+export default async function DashboardPage() {
   const session = await getSession();
-  if (!session) return null;
+  if (!session || !session.twoFactorVerified) {
+    redirect("/");
+  }
 
-  const [departmentsCount, staffCount, machinesCount, patientsCount, auditCount] =
-    await Promise.all([
-      prisma.department.count({ where: { clinicId: session.clinicId } }),
-      prisma.user.count({ where: { clinicId: session.clinicId } }),
-      prisma.machine.count({ where: { clinicId: session.clinicId } }),
-      prisma.patientIdentity.count({ where: { clinicId: session.clinicId } }),
-      prisma.auditLog.count({ where: { clinicId: session.clinicId } }),
-    ]);
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
+  const endOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    23,
+    59,
+    59,
+    999
+  );
+
+  const [
+    clinic,
+    currentUser,
+    clinicBillingProfile,
+    todayAppointmentsRaw,
+    totalPatientsCount,
+    pendingStsInvoicesCount,
+    totalAuditLogsCount,
+    recentInvoicesRaw,
+  ] = await Promise.all([
+    prisma.clinic.findUniqueOrThrow({
+      where: { id: session.clinicId },
+      select: { name: true },
+    }),
+    prisma.user.findUniqueOrThrow({
+      where: { id: session.userId },
+      select: { firstName: true, lastName: true, role: true },
+    }),
+    prisma.billingProfile.findFirst({
+      where: { clinicId: session.clinicId, type: "CLINIC" },
+      select: {
+        businessName: true,
+        vatNumber: true,
+        address: true,
+        zipCode: true,
+        city: true,
+      },
+    }),
+    prisma.appointment.findMany({
+      where: {
+        clinicId: session.clinicId,
+        status: { notIn: ["CANCELLED", "NO_SHOW"] },
+        startTime: { gte: startOfToday, lte: endOfToday },
+      },
+      orderBy: { startTime: "asc" },
+      include: {
+        department: { select: { name: true, color: true } },
+        professional: { select: { firstName: true, lastName: true } },
+        patient: { select: { firstName: true, lastName: true } },
+        machine: { select: { name: true } },
+      },
+    }),
+    prisma.patientIdentity.count({
+      where: { clinicId: session.clinicId },
+    }),
+    prisma.invoice.count({
+      where: {
+        clinicId: session.clinicId,
+        isPrivatePatient: true,
+        stsStatus: { in: ["PENDING", "ERROR"] },
+      },
+    }),
+    prisma.auditLog.count({
+      where: { clinicId: session.clinicId },
+    }),
+    prisma.invoice.findMany({
+      where: { clinicId: session.clinicId },
+      orderBy: { issueDate: "desc" },
+      take: 5,
+      include: {
+        billingProfile: { select: { businessName: true, type: true } },
+        patient: { select: { firstName: true, lastName: true } },
+      },
+    }),
+  ]);
+
+  const todayAppointments: TodayAppointmentItem[] = todayAppointmentsRaw.map(
+    (a) => ({
+      id: a.id,
+      startTime: a.startTime.toISOString(),
+      endTime: a.endTime.toISOString(),
+      status: a.status,
+      departmentName: a.department.name,
+      departmentColor: a.department.color,
+      professionalName: `${a.professional.firstName} ${a.professional.lastName}`,
+      patientName: `${a.patient.lastName} ${a.patient.firstName}`,
+      machineName: a.machine?.name ?? null,
+    })
+  );
+
+  const recentInvoices: RecentInvoiceItem[] = recentInvoicesRaw.map((inv) => ({
+    id: inv.id,
+    invoiceNumber: inv.invoiceNumber,
+    issueDate: inv.issueDate.toISOString(),
+    totalCents: inv.totalCents,
+    issuerName: inv.billingProfile.businessName,
+    issuerType: inv.billingProfile.type,
+    patientName: `${inv.patient.firstName} ${inv.patient.lastName}`,
+    stsStatus: inv.stsStatus,
+    stsProtocolNumber: inv.stsProtocolNumber,
+    stsPatientOpposed: inv.stsPatientOpposed,
+  }));
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Centrale Operativa Poliambulatorio
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Accesso verificato con autenticazione a due fattori (2FA) e tracciato su Audit Log.
-          </p>
-        </div>
-        <div className="inline-flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2 text-xs font-semibold text-emerald-800">
-          <ShieldCheck className="w-4 h-4 text-emerald-600" />
-          <span>Cifratura AES-256 Attiva • {auditCount} eventi registrati</span>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Reparti Attivi</span>
-            <Calendar className="w-4 h-4 text-blue-600" />
-          </div>
-          <p className="mt-3 text-3xl font-bold text-slate-900">{departmentsCount}</p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Collaboratori</span>
-            <Users className="w-4 h-4 text-blue-600" />
-          </div>
-          <p className="mt-3 text-3xl font-bold text-slate-900">{staffCount}</p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Macchinari</span>
-            <Cpu className="w-4 h-4 text-blue-600" />
-          </div>
-          <p className="mt-3 text-3xl font-bold text-slate-900">{machinesCount}</p>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <div className="flex items-center justify-between text-slate-500 text-sm">
-            <span>Pazienti in Archivio</span>
-            <Receipt className="w-4 h-4 text-blue-600" />
-          </div>
-          <p className="mt-3 text-3xl font-bold text-slate-900">{patientsCount}</p>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 p-6">
-        <h2 className="text-lg font-bold text-slate-900">
-          Stato di avanzamento moduli del gestionale
-        </h2>
-        <p className="text-sm text-slate-500 mt-1">
-          L&apos;infrastruttura di sicurezza, la registrazione e la 2FA sono operative. I prossimi moduli da attivare:
-        </p>
-        <ul className="mt-4 space-y-2.5 text-sm text-slate-700">
-          <li>• <strong>Modulo 1:</strong> Reparti, Collaboratori e Parcelle orarie differenziate per prestazione</li>
-          <li>• <strong>Modulo 2:</strong> Macchinari e assegnazione multi-reparto</li>
-          <li>• <strong>Modulo 3:</strong> Calendario Personale e di Reparto con gestione sovrapposizioni</li>
-          <li>• <strong>Modulo 4:</strong> Archivio Storico Pazienti e Cartelle Cliniche cifrate AES-256</li>
-          <li>• <strong>Modulo 5:</strong> Fatturazione Duale (Ambulatorio vs Medico) + Sistema TS + Audit Log</li>
-        </ul>
-      </div>
-    </div>
+    <DashboardOverview
+      clinicName={clinic.name}
+      clinicFiscalInfo={
+        clinicBillingProfile
+          ? {
+              businessName: clinicBillingProfile.businessName,
+              vatNumber: clinicBillingProfile.vatNumber,
+              fullAddress: `${clinicBillingProfile.address}, ${clinicBillingProfile.zipCode} ${clinicBillingProfile.city}`,
+            }
+          : null
+      }
+      userName={`${currentUser.firstName} ${currentUser.lastName}`}
+      userRole={currentUser.role}
+      todayAppointments={todayAppointments}
+      totalPatientsCount={totalPatientsCount}
+      pendingStsInvoicesCount={pendingStsInvoicesCount}
+      totalAuditLogsCount={totalAuditLogsCount}
+      recentInvoices={recentInvoices}
+    />
   );
 }
